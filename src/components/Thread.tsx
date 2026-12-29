@@ -76,7 +76,7 @@ export default function Thread({ mark, message, narrow, pending, takeFocus, onCl
   };
 
   return (
-    <section className="thread" aria-label={COPY.thread} onKeyDown={onKeyDown}>
+    <section className="thread" data-pane aria-label={COPY.thread} onKeyDown={onKeyDown}>
       <header className="pane-head">
         <button className="btn-ghost" onClick={onClose}>{narrow ? COPY.back : COPY.close}</button>
         <h2 ref={heading} tabIndex={-1}>{COPY.thread}</h2>
@@ -104,8 +104,8 @@ export default function Thread({ mark, message, narrow, pending, takeFocus, onCl
               )}
             </Scroller>
             <PendingSends sends={pending} />
-            {root.removed ? <p className="note foot">{COPY.threadClosed}</p>
-              : <Composer place={threadPlace(mark)} label={COPY.replyInThread} re={mark} following={root.following} />}
+            {root.removed && <p className="note foot">{COPY.threadClosed}</p>}
+            <Composer place={threadPlace(mark)} label={COPY.replyInThread} re={mark} closed={root.removed} following={root.following} />
           </>
         )}
     </section>

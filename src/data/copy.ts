@@ -74,6 +74,7 @@ export const COPY = {
   send: "Send",
   sending: "Sending…",
   sent: "Sent.",
+  sentBefore: "The first try had arrived. The message is in the channel.",
   followFailed: "Sent, but the thread is not followed.",
   cannotReach: "Can’t reach the channel. Your text is kept.",
   outcomeUnknown: "Outcome unknown",
@@ -81,13 +82,10 @@ export const COPY = {
   sendAgain: "Send again",
   discard: "Discard",
   move: "Edit as a new message",
-  moveHint: "Gives up on the first try. If that one was sent after all, the channel has both.",
+  moveHint: "This can’t be sent as it is. If you edit it as a new message and the first try did arrive, the channel has both.",
   moved: "The text is back in the field.",
   goToThread: "Go to the thread",
   discarded: "Discarded. If it was sent, it stays in the channel.",
-
-  // A send that is refused, where the words of `failed` would be about an edit.
-  sendFailed: { conflict: "Not sent: this did not match the first try. Look whether it is in the channel, then send it again." },
 
   failed: {
     noAnswer: "No answer came. Trying again never does it twice.",

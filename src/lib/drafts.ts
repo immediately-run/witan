@@ -26,6 +26,8 @@ export interface Draft {
 
 export class Drafts {
   private readonly rooms = new Map<string, Map<string, Draft>>();
+  /** Sends that the host took over, whose thread the reader wants to follow: the key, and its channel. */
+  private readonly follows = new Map<string, string>();
   private readonly listeners = new Set<() => void>();
 
   get(roomId: string, place: string): Draft | undefined {
@@ -49,15 +51,27 @@ export class Drafts {
     if (draft?.key === key) this.set(roomId, place, { ...draft, held });
   }
 
-  /** It was certainly not stored, so the text is the reader's again. `renew`: the key is used up. */
-  release(roomId: string, place: string, key: string, renew = false): void {
+  /** It was certainly not stored, so the text is the reader's again. */
+  release(roomId: string, place: string, key: string): void {
     const draft = this.get(roomId, place);
-    if (draft?.key === key) this.set(roomId, place, { ...draft, held: undefined, ...(renew && { key: crypto.randomUUID() }) });
+    if (draft?.key === key) this.set(roomId, place, { ...draft, held: undefined });
   }
 
   /** This text was sent. What was written over it meanwhile stays. */
   sent(roomId: string, place: string, key: string): void {
     if (this.get(roomId, place)?.key === key) this.drop(roomId, place);
+  }
+
+  /** The host keeps this unanswered send now, so the field that it was written in is free. */
+  handOver(roomId: string, place: string, key: string): void {
+    const draft = this.get(roomId, place);
+    if (draft?.key !== key || draft.held !== "unsure") return;
+    if (draft.follow) this.follows.set(key, roomId);
+    this.drop(roomId, place);
+  }
+  /** Whether the thread of this send was to be followed. It is asked once. */
+  takeFollow(key: string): boolean {
+    return this.follows.delete(key);
   }
 
   drop(roomId: string, place: string): void {
@@ -66,6 +80,7 @@ export class Drafts {
 
   /** The reader lost the channel: nothing written for it stays. */
   forgetRoom(roomId: string): void {
+    for (const [key, of] of [...this.follows]) if (of === roomId) this.follows.delete(key);
     if (this.rooms.delete(roomId)) this.tell();
   }
 

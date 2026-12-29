@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, type ReactNode } from "react";
+import { useEffect, useEffectEvent, useLayoutEffect, useRef, type ReactNode } from "react";
 import { useRegionHidden } from "@immediately-run/sdk";
 import { useConversation } from "../lib/conversation";
 import { markOf } from "../lib/marks";
@@ -20,11 +20,12 @@ interface Props {
 }
 
 const NEAR_PX = 24;
-const messagesIn = (box: HTMLElement) => box.querySelectorAll<HTMLElement>("[data-message]");
+/** What was on the screen is reported once nothing new has come into view for this long. */
+export const REPORT_MS = 400;
 
 /** The messages whose end is in view. They are in order, so the first one is found by halving. */
 function inView(box: HTMLElement): string[] {
-  const all = messagesIn(box);
+  const all = box.querySelectorAll<HTMLElement>("[data-message]");
   const { top, bottom } = box.getBoundingClientRect();
   const endOf = (i: number) => all[i].getBoundingClientRect().bottom;
   let [from, to] = [0, all.length];
@@ -45,61 +46,115 @@ export default function Scroller({ place, label, last, selected, unread, onShown
   const hidden = useRegionHidden();
   const box = useRef<HTMLDivElement>(null);
   const atEnd = useRef(true);
+  const height = useRef(0);
+  /** The link that the list was opened with; `undefined` until it was opened. */
+  const openedAt = useRef<string | undefined>(undefined);
   const told = useRef(new Set<string>());
+  const news = useRef(new Set<string>());
+  const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
 
-  const tell = () => {
-    const el = box.current;
-    if (!el || el.clientHeight === 0 || hidden || document.visibilityState !== "visible") return;
-    const news = inView(el).filter((key) => !told.current.has(key));
-    if (news.length === 0) return;
-    news.forEach((key) => told.current.add(key));
-    // If the host didn't hear it, it is told again next time.
-    onShown(news.map(markOf)).catch(() => news.forEach((key) => told.current.delete(key)));
-  };
+  /** Whether a person can be looking at it. A list in a frame that is not shown has no height. */
+  const seen = () => !hidden && document.visibilityState === "visible" && box.current!.clientHeight > 0;
   const measure = () => {
     const el = box.current!;
+    height.current = el.clientHeight;
     atEnd.current = el.scrollHeight - el.scrollTop - el.clientHeight < NEAR_PX;
   };
 
-  const opened = useRef<string | undefined>(undefined);
-  useLayoutEffect(() => {
+  const report = useEffectEvent(() => {
+    const keys = [...news.current];
+    news.current.clear();
+    // If the host didn't hear it, it is told again next time.
+    onShown(keys.map(markOf)).catch(() => keys.forEach((key) => told.current.delete(key)));
+  });
+  const look = useEffectEvent(() => {
+    if (!seen()) return;
+    const more = inView(box.current!).filter((key) => !told.current.has(key));
+    if (more.length === 0) return;
+    more.forEach((key) => (told.current.add(key), news.current.add(key)));
+    clearTimeout(timer.current);
+    timer.current = setTimeout(report, REPORT_MS);
+  });
+
+  /** Goes to where the list opens, or to another link. It waits until the list has a height. */
+  const open = useEffectEvent(() => {
     const el = box.current!;
+    if (el.clientHeight === 0 || openedAt.current === (selected ?? "")) return;
+    const first = openedAt.current === undefined;
+    openedAt.current = selected ?? "";
     const find = (key: string | undefined) => key && el.querySelector<HTMLElement>(`[data-message="${CSS.escape(key)}"]`);
+    const topOf = (message: HTMLElement) => message.getBoundingClientRect().top - el.getBoundingClientRect().top;
     const linked = find(selected);
-    const first = opened.current === undefined;
-    opened.current = selected ?? "";
     if (linked) {
-      const r = linked.getBoundingClientRect();
-      el.scrollTop += r.top - el.getBoundingClientRect().top - Math.max(0, (el.clientHeight - r.height) / 2);
+      el.scrollTop += topOf(linked) - Math.max(0, (el.clientHeight - linked.getBoundingClientRect().height) / 2);
     } else if (first) {
       const left = positions.get(place);
-      const news = left === undefined ? find(unread) : null;
+      const unreadOne = left === undefined ? find(unread) : null;
       if (left !== undefined) el.scrollTop = left;
-      else if (news) el.scrollTop += news.getBoundingClientRect().top - el.getBoundingClientRect().top - NEAR_PX;
+      else if (unreadOne) el.scrollTop += topOf(unreadOne) - NEAR_PX;
       else el.scrollTop = el.scrollHeight;
     }
     measure();
-    // What is unread only matters when the list opens.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [place, positions, selected]);
-
-  useLayoutEffect(() => {
-    if (atEnd.current) box.current!.scrollTop = box.current!.scrollHeight;
-  }, [last]);
-
-  // After every render, since a message can come into view without a scroll.
-  useEffect(() => {
-    tell();
-    document.addEventListener("visibilitychange", tell);
-    return () => document.removeEventListener("visibilitychange", tell);
   });
+  useLayoutEffect(() => open(), [selected]);
 
-  const onScroll = () => {
+  // Somebody comes back to it: what arrived meanwhile stays below, for them to scroll to.
+  const comeBack = useEffectEvent(() => {
+    if (!seen()) return;
+    open();
+    measure();
+    look();
+  });
+  useLayoutEffect(() => {
+    if (!hidden) comeBack();
+  }, [hidden]);
+
+  const stay = useEffectEvent(() => {
+    if (atEnd.current && seen()) box.current!.scrollTop = box.current!.scrollHeight;
+  });
+  useLayoutEffect(() => stay(), [last]);
+
+  // The list grows and shrinks with what stands below it, and with an on-screen keyboard.
+  const resized = useEffectEvent(() => {
+    const now = box.current!.clientHeight;
+    if (now === height.current) return;
+    if (height.current === 0 || now === 0) {
+      height.current = now;
+      return comeBack();
+    }
+    height.current = now;
+    stay();
+    look();
+  });
+  const scrolled = useEffectEvent(() => {
+    if (box.current!.clientHeight === 0) return;
     measure();
     if (atEnd.current) positions.delete(place);
     else positions.set(place, box.current!.scrollTop);
-    tell();
-  };
+    look();
+  });
+  useEffect(() => {
+    const el = box.current!;
+    const [toldHere, newsHere] = [told.current, news.current];
+    const observer = new ResizeObserver(() => resized());
+    observer.observe(el);
+    const onScroll = () => scrolled();
+    el.addEventListener("scroll", onScroll);
+    const onVisible = () => comeBack();
+    document.addEventListener("visibilitychange", onVisible);
+    return () => {
+      observer.disconnect();
+      el.removeEventListener("scroll", onScroll);
+      document.removeEventListener("visibilitychange", onVisible);
+      clearTimeout(timer.current);
+      // React may run this effect again for the same list: what was not reported yet is news again.
+      newsHere.forEach((key) => toldHere.delete(key));
+      newsHere.clear();
+    };
+  }, []);
 
-  return <div ref={box} className="scroller" role="region" aria-label={label} tabIndex={0} onScroll={onScroll}>{children}</div>;
+  // After every render, since a message can come into view without a scroll.
+  useEffect(() => look());
+
+  return <div ref={box} className="scroller" role="region" aria-label={label} tabIndex={0}>{children}</div>;
 }

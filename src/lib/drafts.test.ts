@@ -59,6 +59,19 @@ describe("Drafts", () => {
     expect(drafts.get("r1", CHANNEL_PLACE)!.key).not.toBe(key);
   });
 
+  it("hands an unanswered send over to the host, and remembers once that its thread is wanted", () => {
+    const drafts = new Drafts();
+    drafts.write("r1", CHANNEL_PLACE, "one");
+    drafts.setFollow("r1", CHANNEL_PLACE, true);
+    const { key } = drafts.get("r1", CHANNEL_PLACE)!;
+    drafts.handOver("r1", CHANNEL_PLACE, key);
+    expect(drafts.get("r1", CHANNEL_PLACE)?.body).toBe("one");
+    drafts.hold("r1", CHANNEL_PLACE, key, "unsure");
+    drafts.handOver("r1", CHANNEL_PLACE, key);
+    expect(drafts.get("r1", CHANNEL_PLACE)).toBeUndefined();
+    expect([drafts.takeFollow(key), drafts.takeFollow(key)]).toEqual([true, false]);
+  });
+
   it("keeps only the channels that the reader still has", () => {
     const drafts = new Drafts();
     drafts.write("r1", CHANNEL_PLACE, "one");

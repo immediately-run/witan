@@ -86,7 +86,10 @@ export type RoomErrorCode =
   | "forbidden"
   /** Certainly not stored: somebody can read now who could not before. */
   | "audienceChanged"
-  /** Certainly not stored: an edit replaced another revision than the current one. */
+  /**
+   * An edit: certainly not stored, for it named another revision than the current one. A send: something
+   * is stored under its key already. A key stands for one text, so that is this message.
+   */
   | "conflict"
   /** Certainly not stored: too fast (`retryAfter` seconds), or a `limit` is reached. */
   | "quotaExceeded"
@@ -117,7 +120,7 @@ export class RoomError extends Error {
 export interface RoomListener {
   /** Something happened in the room, or to the reader's own marks in it. A hint to read again, never the content (R-TC-8). */
   changed(): void;
-  /** The right to read it, or the reader's yes to this app, has ended. */
+  /** The right to read it, or the reader's yes to this app, has ended. Nothing more comes from this watch. */
   ended(): void;
 }
 
@@ -147,7 +150,7 @@ export interface Rooms {
 
   pending(roomId: string): Promise<PendingSend[]>;
   /** Sends the same bytes under the same key again. Whoever can still read gets the receipt of a stored one. */
-  retry(roomId: string, key: string): Promise<void>;
+  retry(roomId: string, key: string): Promise<Mark>;
   discard(roomId: string, key: string): Promise<void>;
 
   /**

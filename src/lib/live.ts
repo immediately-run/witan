@@ -4,8 +4,11 @@ import type { RoomErrorCode } from "../rooms/port";
 
 export type LiveState<T> =
   | { status: "loading" }
-  /** `stale`: the last read failed, and this is what the one before it brought. */
-  | { status: "ready"; value: T; stale: boolean }
+  /**
+   * `stale`: the last read failed, and this is what the one before it brought. `read` counts the reads
+   * as they begin, so that a view can tell whether this one began after something it has to answer.
+   */
+  | { status: "ready"; value: T; stale: boolean; read: number }
   | { status: "failed"; code: RoomErrorCode | undefined }
   /** The reader may not see it, or no longer. Nothing of it is kept. */
   | { status: "ended" };
@@ -15,6 +18,8 @@ export class Live<T> {
   private readonly listeners = new Set<() => void>();
   /** Answers to a read of an older generation are thrown away. */
   private generation = 0;
+  /** How many reads have begun. */
+  begun = 0;
   private reading = false;
   private again = false;
   private readonly load: () => Promise<T>;
@@ -39,9 +44,10 @@ export class Live<T> {
     this.reading = true;
     do {
       this.again = false;
+      const read = ++this.begun;
       let next: LiveState<T>;
       try {
-        next = { status: "ready", value: await this.load(), stale: false };
+        next = { status: "ready", value: await this.load(), stale: false, read };
       } catch (e) {
         next = this.afterFailure(codeOf(e));
       }

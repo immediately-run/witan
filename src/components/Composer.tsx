@@ -11,14 +11,16 @@ interface Props {
   label: string;
   /** The message this answers. Without one, it is a new message to the channel. */
   re?: Mark;
+  /** Nothing new can be written here. A send without an answer still shows. */
+  closed?: boolean;
   /** The thread is followed already, so there is nothing to offer. */
   following?: boolean;
 }
 
-export default function Composer({ place, label, re, following = false }: Props) {
+export default function Composer({ place, label, re, closed = false, following = false }: Props) {
   const { rooms, roomId, drafts, write, refresh, announce } = useConversation();
   const draft = useSyncExternalStore(drafts.subscribe, () => drafts.get(roomId, place));
-  const { error, run } = useAction(COPY.sendFailed);
+  const { error, run } = useAction();
   const id = useId();
   const sending = draft?.held === "sending";
   const unsure = draft?.held === "unsure";
@@ -36,13 +38,18 @@ export default function Composer({ place, label, re, following = false }: Props)
       } catch (e) {
         const code = codeOf(e);
         const noAnswer = code === undefined || code === "unknownOutcome";
+        if (code === "conflict") {
+          drafts.sent(roomId, place, draft.key);
+          refresh();
+          return announce(COPY.sentBefore);
+        }
         // After a try without an answer, a refusal does not prove that the first one failed (R-MB-7).
-        if (code !== "conflict" && (noAnswer || unsure)) {
+        if (noAnswer || unsure) {
           drafts.hold(roomId, place, draft.key, "unsure");
           // If the host kept it, the list of pending sends has it, and it leaves this field.
           refresh();
           if (noAnswer) return announce(COPY.outcomeUnknown);
-        } else drafts.release(roomId, place, draft.key, code === "conflict");
+        } else drafts.release(roomId, place, draft.key);
         throw e;
       }
       drafts.sent(roomId, place, draft.key);
@@ -66,7 +73,7 @@ export default function Composer({ place, label, re, following = false }: Props)
     void send();
   };
 
-  if (write === "no" && !draft?.held) return null;
+  if ((write === "no" || closed) && !draft?.held) return null;
   return (
     <form className="composer" onSubmit={(e) => { e.preventDefault(); void send(); }}>
       <label htmlFor={id}>{label}</label>

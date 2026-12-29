@@ -54,8 +54,11 @@ export const setWidth = (px: number) => act(() => {
   width = px;
   observers.forEach((o) => o());
 });
-/** How many messages a list shows at once. Set it before rendering. */
-export const setRoomFor = (n: number) => { height = n * MESSAGE_PX; };
+/** How many messages a list shows at once, now and for what renders next. A frame that is not shown has room for none. */
+export const setRoomFor = (n: number) => act(() => {
+  height = n * MESSAGE_PX;
+  observers.forEach((o) => o());
+});
 
 afterEach(() => {
   cleanup();

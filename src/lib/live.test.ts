@@ -22,7 +22,7 @@ describe("Live", () => {
     answers[1].resolve("new");
     await settle();
     expect(load).toHaveBeenCalledTimes(2);
-    expect(live.snapshot()).toEqual({ status: "ready", value: "new", stale: false });
+    expect(live.snapshot()).toEqual({ status: "ready", value: "new", stale: false, read: 2 });
   });
 
   it("throws away an answer that comes after access ended", async () => {
@@ -41,7 +41,7 @@ describe("Live", () => {
     await live.refresh();
     load.mockRejectedValueOnce(new RoomError("unavailable"));
     await live.refresh();
-    expect(live.snapshot()).toEqual({ status: "ready", value: "a", stale: true });
+    expect(live.snapshot()).toEqual({ status: "ready", value: "a", stale: true, read: 1 });
     load.mockRejectedValueOnce(new RoomError("gone"));
     await live.refresh();
     expect(live.snapshot()).toEqual({ status: "failed", code: "gone" });

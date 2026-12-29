@@ -1,5 +1,6 @@
+main { position: relative; }
 /* The room fills the visible height, so that the composer stays above an on-screen keyboard. */
-.room { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); height: 100vh; height: 100dvh; position: relative; }
+.room { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); height: 100vh; height: 100dvh; }
 .timeline, .thread { display: flex; flex-direction: column; min-height: 0; min-width: 0; }
 .room:not([data-narrow]) .timeline + .thread { border-left: 1px solid var(--line-2); }
 .pane-head { display: flex; align-items: center; gap: 12px; padding: 10px 16px; min-height: 56px; border-bottom: 1px solid var(--line); }

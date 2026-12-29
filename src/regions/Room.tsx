@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useEffectEvent, useMemo, useRef, useState } from "react";
 import Composer from "../components/Composer";
 import HistoryNote from "../components/HistoryNote";
 import LiveRegion from "../components/LiveRegion";
@@ -10,7 +10,6 @@ import Thread from "../components/Thread";
 import { COPY } from "../data/copy";
 import { useFocusFallback } from "../hooks/useFocusFallback";
 import { useLive } from "../hooks/useLive";
-import type { LiveState } from "../lib/live";
 import { useNarrow } from "../hooks/useNarrow";
 import { useNewMessages } from "../hooks/useNewMessages";
 import { useRevision } from "../hooks/useRevision";
@@ -21,7 +20,7 @@ import { CHANNEL_PLACE, Drafts, threadPlace } from "../lib/drafts";
 import { firstUnread, markKey, sameMark } from "../lib/marks";
 import { rereader } from "../lib/pages";
 import { useInbox, useRooms } from "../rooms/context";
-import type { Channel, Mark, Root } from "../rooms/port";
+import type { Channel, Mark, RoomErrorCode, Root } from "../rooms/port";
 import "./Room.css";
 
 function ThreadButton({ root, open, onOpen }: { root: Root; open: boolean; onOpen: () => void }) {
@@ -56,61 +55,51 @@ class Kept {
 }
 
 interface OpenProps {
-  roomId: string;
+  channel: Channel;
+  /** The list of channels can't be read, so what it says about this one may be out of date. */
+  stale: boolean;
   kept: Kept;
-  /** The channels opened to this app. What is not on it is none of this app's business. */
-  list: LiveState<Channel[]>;
-  refreshList(): void;
+  announce(message: string): void;
+  /** The host says that access ended. */
+  onEnded(): void;
 }
 
-/** One channel. Its key is the channel, so nothing of one is ever shown in another. */
-function OpenChannel({ roomId, kept, list, refreshList }: OpenProps) {
+/**
+ * One channel that is on this app's list. It lives as long as access to it does: when the channel is
+ * lost, all this goes, and when it returns, everything is read and watched anew.
+ */
+function OpenChannel({ channel, stale, kept, announce, onEnded }: OpenProps) {
+  const roomId = channel.id;
   const rooms = useRooms();
   const { spaceId, thread, message } = useInbox();
   const [revision, refresh] = useRevision();
-  const { announcement, announce } = useAnnounce();
   const [measure, narrow] = useNarrow();
 
-  const [roots, liveRoots] = useLive(() => rereader((after) => rooms.readRoots(roomId, after)), revision);
-  const [pending, livePending] = useLive(() => () => rooms.pending(roomId), revision);
+  const [roots] = useLive(() => rereader((after) => rooms.readRoots(roomId, after)), revision);
+  const [pending] = useLive(() => () => rooms.pending(roomId), revision);
   useNewMessages(roots.status === "ready" ? roots.value.items : undefined, announce);
 
-  useEffect(
-    () => rooms.watch(roomId, {
-      changed: refresh,
-      ended() {
-        liveRoots.end();
-        kept.forget(roomId);
-        refreshList();
-      },
-    }),
-    [rooms, roomId, refresh, liveRoots, kept, refreshList],
-  );
+  const ended = useEffectEvent(onEnded);
+  useEffect(() => rooms.watch(roomId, { changed: refresh, ended: () => ended() }), [rooms, roomId, refresh]);
 
-  const known = list.status === "ready" ? list.value.find((c) => c.id === roomId) : undefined;
-  const closed = roots.status === "ended" || list.status === "ended" || (list.status === "ready" && !known);
-  const wasClosed = useRef(false);
+  // The service may refuse it before the host's list says so.
+  const refused = roots.status === "ended";
   useEffect(() => {
-    if (closed) {
-      liveRoots.end();
-      livePending.end();
-      kept.forget(roomId);
-      announce(COPY.unavailable);
-    } else if (wasClosed.current) refresh();
-    wasClosed.current = closed;
-  }, [closed, kept, roomId, liveRoots, livePending, announce, refresh]);
+    if (!refused) return;
+    kept.forget(roomId);
+    announce(COPY.unavailable);
+  }, [refused, kept, roomId, announce]);
 
   // The host has these now, so the field that they were written in lets go of them.
   useEffect(() => {
     if (pending.status !== "ready") return;
     for (const { key, thread } of pending.value) {
-      const place = thread ? threadPlace(thread) : CHANNEL_PLACE;
-      if (kept.drafts.get(roomId, place)?.held === "unsure") kept.drafts.sent(roomId, place, key);
+      kept.drafts.handOver(roomId, thread ? threadPlace(thread) : CHANNEL_PLACE, key);
     }
   }, [pending, kept, roomId]);
 
-  const sure = list.status === "ready" && !list.stale && roots.status === "ready" && !roots.stale;
-  const write = known?.right !== "rw" ? "no" : sure ? "yes" : "unsure";
+  const sure = !stale && roots.status === "ready" && !roots.stale;
+  const write = channel.right !== "rw" ? "no" : sure ? "yes" : "unsure";
   const conversation = useMemo<Conversation>(
     () => ({ rooms, roomId, drafts: kept.drafts, positions: kept.positionsIn(roomId), write, revision, refresh, announce }),
     [rooms, roomId, kept, write, revision, refresh, announce],
@@ -127,8 +116,7 @@ function OpenChannel({ roomId, kept, list, refreshList }: OpenProps) {
   const focus = useFocusFallback(() => {
     const el = box.current;
     if (!el) return null;
-    if (thread) return el.querySelector<HTMLElement>(".thread h2");
-    return (lastThread.current && el.querySelector<HTMLElement>(`[data-thread="${CSS.escape(lastThread.current)}"]`)) || el.querySelector<HTMLElement>("h2");
+    return (!thread && lastThread.current && el.querySelector<HTMLElement>(`[data-thread="${CSS.escape(lastThread.current)}"]`)) || el.querySelector<HTMLElement>(thread ? ".thread h2" : "h2");
   });
 
   const go = (target: { thread?: Mark }) => rooms.navigate({ spaceId, roomId, ...target }).catch(() => announce(COPY.failed.unavailable));
@@ -142,16 +130,11 @@ function OpenChannel({ roomId, kept, list, refreshList }: OpenProps) {
   }, [measure]);
 
   let content;
-  if (closed) {
-    content = <Notice title={COPY.unavailable}><p className="note">{COPY.unavailableHint}</p></Notice>;
-  } else if (list.status === "failed" || roots.status === "failed") {
-    const code = list.status === "failed" ? list.code : roots.status === "failed" ? roots.code : undefined;
-    content = (
-      <Notice title={code === "gone" ? COPY.historyLost : code === "unsupported" ? COPY.unsupported : COPY.loadFailed}>
-        <button className="btn-ghost" onClick={() => { refreshList(); refresh(); }}>{COPY.tryAgain}</button>
-      </Notice>
-    );
-  } else if (roots.status !== "ready" || list.status !== "ready" || !known) {
+  if (refused) {
+    content = <Unavailable />;
+  } else if (roots.status === "failed") {
+    content = <Failed code={roots.code} onAgain={refresh} />;
+  } else if (roots.status !== "ready") {
     content = <Notice title={COPY.loading} />;
   } else {
     const { items } = roots.value;
@@ -162,9 +145,9 @@ function OpenChannel({ roomId, kept, list, refreshList }: OpenProps) {
     ) : (
       <>
         {!(narrow && thread) && (
-          <div className="timeline">
-            <header className="pane-head"><h2 tabIndex={-1}><span aria-hidden="true"># </span>{known.name}</h2></header>
-            {(roots.stale || list.stale) && <p className="strip" role="status">{COPY.stale}</p>}
+          <div className="timeline" data-pane>
+            <header className="pane-head"><h2 tabIndex={-1}><span aria-hidden="true"># </span>{channel.name}</h2></header>
+            {(roots.stale || stale) && <p className="strip" role="status">{COPY.stale}</p>}
             <HistoryNote read={roots.value} />
             <Scroller place={CHANNEL_PLACE} label={COPY.messages} last={items.length ? markKey(items.at(-1)!.mark) : undefined}
               selected={thread ? undefined : message && markKey(message)} unread={firstUnread(items)}
@@ -198,11 +181,20 @@ function OpenChannel({ roomId, kept, list, refreshList }: OpenProps) {
 
   return (
     <ConversationContext value={conversation}>
-      <main ref={setBox} className="room" data-narrow={narrow || undefined} {...focus}>
-        {content}
-        <LiveRegion {...announcement} />
-      </main>
+      <div ref={setBox} className="room" data-narrow={narrow || undefined} {...focus}>{content}</div>
     </ConversationContext>
+  );
+}
+
+function Unavailable() {
+  return <Notice title={COPY.unavailable}><p className="note">{COPY.unavailableHint}</p></Notice>;
+}
+
+function Failed({ code, onAgain }: { code: RoomErrorCode | undefined; onAgain: () => void }) {
+  return (
+    <Notice title={code === "gone" ? COPY.historyLost : code === "unsupported" ? COPY.unsupported : COPY.loadFailed}>
+      <button className="btn-ghost" onClick={onAgain}>{COPY.tryAgain}</button>
+    </Notice>
   );
 }
 
@@ -211,9 +203,31 @@ function RoomOfAccount() {
   const { roomId } = useInbox();
   const rooms = useRooms();
   const [kept] = useState(() => new Kept());
+  const { announcement, announce, retract } = useAnnounce();
   const [revision, refreshList] = useRevision();
-  const [list] = useLive(() => () => rooms.list(), revision);
+  const [list, liveList] = useLive(() => () => rooms.list(), revision);
   useEffect(() => rooms.onList(refreshList), [rooms, refreshList]);
+
+  // This app's own list says what it may show. The host may name a channel before the list has it, so
+  // only a list that was asked for afterwards can say no. Once access has ended, only such a one can
+  // say yes again.
+  const [asked, setAsked] = useState({ roomId, after: 0, ended: false });
+  if (asked.roomId !== roomId) setAsked({ roomId, after: liveList.begun, ended: false });
+  useEffect(() => {
+    // After an end, the host says when the list is another one. Asking at once could go round in circles.
+    if (!asked.ended && liveList.begun === asked.after) void liveList.refresh();
+  }, [liveList, asked]);
+
+  const known = list.status === "ready" ? list.value.find((c) => c.id === roomId) : undefined;
+  const answered = list.status === "ended" || (list.status === "ready" && list.read > asked.after);
+  const open = known && (answered || !asked.ended) ? known : undefined;
+  const closed = !!roomId && !open && (answered || asked.ended);
+  useEffect(() => {
+    if (closed) {
+      kept.forget(roomId);
+      announce(COPY.unavailable);
+    } else retract(COPY.unavailable);
+  }, [closed, kept, roomId, announce, retract]);
 
   // Also for channels that are not open: a lost one keeps no text here, whichever way it was lost.
   useEffect(() => {
@@ -221,14 +235,32 @@ function RoomOfAccount() {
     else if (list.status === "ready" && !list.stale) kept.keepOnly(new Set(list.value.map((c) => c.id)));
   }, [list, kept]);
 
-  return roomId ? <OpenChannel key={roomId} roomId={roomId} kept={kept} list={list} refreshList={refreshList} /> : <main className="room"><Notice title={COPY.pickAChannel} /></main>;
+  const focus = useFocusFallback(() => document.querySelector<HTMLElement>("main h2"));
+  let content;
+  if (!roomId) content = <Notice title={COPY.pickAChannel} />;
+  else if (open) {
+    const onEnded = () => {
+      kept.forget(roomId);
+      setAsked({ roomId, after: liveList.begun, ended: true });
+    };
+    content = <OpenChannel key={`${roomId} ${asked.after}`} channel={open} stale={list.status === "ready" && list.stale} kept={kept} announce={announce} onEnded={onEnded} />;
+  } else if (closed) content = <Unavailable />;
+  else if (list.status === "failed" || (list.status === "ready" && list.stale)) content = <Failed code={list.status === "failed" ? list.code : undefined} onAgain={refreshList} />;
+  else content = <Notice title={COPY.loading} />;
+
+  return (
+    <main {...focus}>
+      {content}
+      <LiveRegion {...announcement} />
+    </main>
+  );
 }
 
 /** `mainpane.spaces.room`: one channel, and a thread of it. */
 export default function Room() {
   const rooms = useRooms();
   const { account } = useInbox();
-  if (!rooms.supported) return <main className="room"><Notice title={COPY.unsupported} /></main>;
-  if (account === null) return <main className="room"><Notice title={COPY.signedOut} /></main>;
+  if (!rooms.supported) return <main><Notice title={COPY.unsupported} /></main>;
+  if (account === null) return <main><Notice title={COPY.signedOut} /></main>;
   return <RoomOfAccount key={account} />;
 }

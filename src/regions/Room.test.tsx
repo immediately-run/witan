@@ -1,6 +1,7 @@
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { COPY } from "../data/copy";
+import { REPORT_MS } from "../components/Scroller";
 import { CHECK_MS } from "../hooks/useRevision";
 import { REGION } from "../lib/regions";
 import { ME } from "../rooms/demoRooms";
@@ -199,6 +200,59 @@ describe("a channel", () => {
     expect(await channelBox()).toHaveValue("");
   });
 
+  it.each([
+    ["from another channel", "r2"],
+    ["from none", undefined],
+  ])("opens a channel that the host names before the list has it (%s)", async (_, from) => {
+    demo.control.addRoom({ id: "r2", name: "design" });
+    demo.control.addRoom({ id: "r3", name: "new", right: null });
+    demo.control.setState({ roomId: from });
+    open();
+    await screen.findByText(from ? COPY.quiet : COPY.pickAChannel);
+    // The reader says yes: the list changes and the state names it, in one turn.
+    act(() => {
+      demo.control.setRight("r3", "rw");
+      demo.control.setState({ roomId: "r3" });
+    });
+    expect(screen.queryByText(COPY.unavailable)).not.toBeInTheDocument();
+    expect(await screen.findByRole("heading", { name: /new/ })).toBeInTheDocument();
+    expect(await channelBox()).toBeInTheDocument();
+  });
+
+  it("reads and watches a channel anew when access returns, and takes back that it is unavailable", async () => {
+    open();
+    await channelBox();
+    act(() => demo.control.setRight("r1", null));
+    expect(screen.getByRole("status")).toHaveTextContent(COPY.unavailable);
+    await act(async () => demo.control.setRight("r1", "rw"));
+    await channelBox();
+    expect(screen.getByRole("status")).not.toHaveTextContent(COPY.unavailable);
+    act(() => void demo.control.post("r1", "Ada", "Welcome back"));
+    await messageOf("Welcome back");
+  });
+
+  it("says no only on a list that was read after the host named the channel", async () => {
+    demo.control.addRoom({ id: "r3", name: "new", right: null });
+    open();
+    await channelBox();
+    // Reading the first message changes the list, which would take the failure that is meant for the next channel.
+    await waitFor(async () => expect((await demo.rooms.list())[0].unread).toBe(false));
+    await act(async () => {});
+    demo.control.failNext("list", new RoomError("unavailable"));
+    act(() => demo.control.setState({ roomId: "r3" }));
+    expect(await screen.findByText(COPY.loadFailed)).toBeInTheDocument();
+    act(() => void window.dispatchEvent(new Event("focus")));
+    expect(await screen.findByText(COPY.unavailable)).toBeInTheDocument();
+  });
+
+  it("moves focus to the notice when access ends in a thread", async () => {
+    demo.control.setState({ thread: root });
+    const { user } = open();
+    await user.type(await replyBox(), "On");
+    act(() => demo.control.setRight("r1", null));
+    expect(screen.getByRole("heading", { name: COPY.unavailable })).toHaveFocus();
+  });
+
   it("does not take a list that can't be read for a lost channel", async () => {
     demo.control.failNext("list", new RoomError("unavailable"));
     const { user } = open();
@@ -306,6 +360,47 @@ describe("a channel", () => {
     expect(demo.control.bodies("r1")).toEqual(["The build is up.", "Hello"]);
   });
 
+  it("takes a conflict after a lost answer for what it is: the first try arrived", async () => {
+    const { user } = open();
+    const box = await channelBox();
+    await user.type(box, "Hello");
+    demo.control.next("send", (run) => (run(), Promise.reject(new Error("lost"))));
+    await user.click(screen.getByRole("button", { name: COPY.send }));
+    demo.control.failNext("send", new RoomError("conflict"));
+    await user.click(await screen.findByRole("button", { name: COPY.sendAgain }));
+    await waitFor(() => expect(box).toHaveValue(""));
+    expect(screen.getByRole("status")).toHaveTextContent(COPY.sentBefore);
+    expect(demo.control.bodies("r1")).toEqual(["The build is up.", "Hello"]);
+  });
+
+  it("still shows an unanswered reply after its thread was closed", async () => {
+    demo.control.setState({ thread: root });
+    const { user } = open();
+    await user.type(await replyBox(), "On it");
+    demo.control.failNext("send", new Error("lost"));
+    await user.keyboard("{Enter}");
+    await screen.findByRole("button", { name: COPY.sendAgain });
+    act(() => demo.control.remove("r1", root));
+    await screen.findByText(COPY.threadClosed);
+    expect(await replyBox()).toHaveValue("On it");
+    await user.click(screen.getByRole("button", { name: COPY.discard }));
+    expect(screen.queryByRole("textbox", { name: COPY.replyInThread })).not.toBeInTheDocument();
+  });
+
+  it("follows the thread of a send that the host kept, once it is sent", async () => {
+    const { user } = open();
+    await user.type(await channelBox(), "Maybe");
+    await user.click(screen.getByRole("checkbox", { name: COPY.followOnSend }));
+    demo.control.loseReceipt("r1", false);
+    await user.click(screen.getByRole("button", { name: COPY.send }));
+    const pending = await screen.findByRole("list", { name: COPY.outcomeUnknown });
+    await user.click(within(pending).getByRole("button", { name: COPY.sendAgain }));
+    await waitFor(async () => {
+      const page = await demo.rooms.readRoots("r1");
+      expect("items" in page && page.items.map((m) => m.following)).toEqual([false, true]);
+    });
+  });
+
   it("stays unanswered, and not refused, when the pending sends can't be read either", async () => {
     const { user } = open();
     const box = await channelBox();
@@ -338,6 +433,23 @@ describe("a channel", () => {
     await act(async () => wait.open());
     await waitFor(() => expect(box).toHaveValue(""));
     expect(demo.control.bodies("r1")).toEqual(["The build is up.", "On it"]);
+  });
+
+  it("offers to edit a pending send as a new one only if it is refused for good, and never over another text", async () => {
+    const { user } = open();
+    const box = await channelBox();
+    demo.control.loseReceipt("r1", true);
+    await user.type(box, "First{Enter}");
+    demo.control.failNext("retry", new RoomError("unknownOutcome"));
+    await user.click(await screen.findByRole("button", { name: COPY.sendAgain }));
+    await screen.findByText(COPY.failed.unknownOutcome);
+    expect(screen.queryByRole("button", { name: COPY.move })).not.toBeInTheDocument();
+    demo.control.failNext("retry", new RoomError("gone"));
+    await user.click(screen.getByRole("button", { name: COPY.sendAgain }));
+    await screen.findByRole("button", { name: COPY.move });
+    await user.type(box, "Something else");
+    expect(screen.queryByRole("button", { name: COPY.move })).not.toBeInTheDocument();
+    expect(box).toHaveValue("Something else");
   });
 
   it("follows nothing for the account that signed in while a message was on its way", async () => {
@@ -380,9 +492,12 @@ describe("a channel", () => {
     expect(screen.queryByRole("button", { name: COPY.move })).not.toBeInTheDocument();
     demo.control.failNext("retry", new RoomError("audienceChanged"));
     await user.click(await screen.findByRole("button", { name: COPY.sendAgain }));
-    await user.click(await screen.findByRole("button", { name: COPY.move }));
-    await waitFor(() => expect(box).toHaveValue("Between us"));
+    const move = await screen.findByRole("button", { name: COPY.move });
+    expect(screen.getByText(COPY.moveHint)).toBeInTheDocument();
+    await user.click(move);
     await waitFor(() => expect(screen.queryByRole("list", { name: COPY.outcomeUnknown })).not.toBeInTheDocument());
+    expect(box).toHaveValue("Between us");
+    expect(box).toHaveFocus();
   });
 
   it("marks the roots read, but no reply until its thread was shown", async () => {
@@ -422,10 +537,13 @@ describe("the scroll position", () => {
     await waitFor(async () => expect(await unread()).toBe(7));
     // A jump to the end leaves a gap, and nothing past it counts.
     await act(async () => { list().scrollTop = 100_000; });
-    await act(async () => {});
+    await act(() => new Promise((done) => setTimeout(done, REPORT_MS + 50)));
     expect(await unread()).toBe(7);
+    const report = vi.spyOn(demo.rooms, "markRootsRead");
     for (let top = 0; top <= 700; top += 200) await act(async () => { list().scrollTop = top; });
     await waitFor(async () => expect(await unread()).toBe(0));
+    // Once the reader rests, not once for each message.
+    expect(report).toHaveBeenCalledOnce();
   });
 
   it("opens at the end when all is read, stays there for news, and does not move a reader who is elsewhere", async () => {
@@ -442,6 +560,45 @@ describe("the scroll position", () => {
     act(() => void demo.control.post("r1", "Ada", "More"));
     await messageOf("More");
     expect(list().scrollTop).toBe(150);
+  });
+
+  it("stays at the end when the list gets shorter", async () => {
+    setRoomFor(4);
+    demo = demoWith();
+    fill(9, ME);
+    open();
+    await messageOf("Message 9");
+    setRoomFor(2);
+    expect(list().scrollTop).toBe(7 * MESSAGE_PX);
+  });
+
+  it.each([
+    ["a frame without a size", () => setRoomFor(0), () => setRoomFor(3)],
+    ["a region that the host hides", () => setHidden(true), () => setHidden(false)],
+  ])("leaves what came during %s below, also when more comes afterwards", async (_, hide, show) => {
+    setRoomFor(3);
+    demo = demoWith();
+    fill(9, ME);
+    open();
+    await messageOf("Message 9");
+    hide();
+    act(() => fill(4, "Ada"));
+    await waitFor(() => expect(document.querySelectorAll(".timeline article")).toHaveLength(13));
+    show();
+    expect(list().scrollTop).toBe(6 * MESSAGE_PX);
+    act(() => void demo.control.post("r1", "Ada", "One more"));
+    await messageOf("One more");
+    expect(list().scrollTop).toBe(6 * MESSAGE_PX);
+  });
+
+  it("opens at the end once a frame that was drawn without a size has one", async () => {
+    setRoomFor(0);
+    demo = demoWith();
+    fill(9, ME);
+    open();
+    await messageOf("Message 9");
+    setRoomFor(3);
+    expect(list().scrollTop).toBe(6 * MESSAGE_PX);
   });
 
   it("is where the reader left it, after a thread in its place and after another channel", async () => {
@@ -476,7 +633,7 @@ describe("the scroll position", () => {
     demo.control.failNext("markRootsRead", new RoomError("unavailable"));
     open();
     await messageOf("The build is up.");
-    await act(async () => {});
+    await act(() => new Promise((done) => setTimeout(done, REPORT_MS + 50)));
     expect(await unread()).toBe(1);
     act(() => void window.dispatchEvent(new Event("focus")));
     await waitFor(async () => expect(await unread()).toBe(0));

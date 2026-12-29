@@ -230,12 +230,13 @@ export function createDemoRooms({ pageSize = 50, now = () => Date.now() }: { pag
     retry: (id, key) => verb("retry", () => {
       const room = readable(id);
       const sent = room.pending.find((p) => p.key === key);
-      if (!sent) return;
+      if (!sent) throw new RoomError("gone");
       // One that was stored is only answered again; a new one needs the right to write.
       if (!room.keys.has(key)) writable(id);
-      once(room, key, { body: sent.body, re: sent.thread }, () => append(room, ME, sent.body, sent.thread));
+      const mark = once(room, key, { body: sent.body, re: sent.thread }, () => append(room, ME, sent.body, sent.thread));
       room.pending = room.pending.filter((p) => p !== sent);
       tell(id);
+      return mark;
     }),
     discard: (id, key) => verb(null, () => {
       const room = readable(id);
@@ -289,8 +290,12 @@ export function createDemoRooms({ pageSize = 50, now = () => Date.now() }: { pag
     },
     setRight(roomId: string, right: Room["right"]) {
       rooms.get(roomId)!.right = right;
-      if (right) return tell(roomId);
-      [...(watchers.get(roomId) ?? [])].forEach((l) => l.ended());
+      // A watch ends with access, and access that returns is told by the list alone.
+      if (!right) {
+        const ended = [...(watchers.get(roomId) ?? [])];
+        watchers.delete(roomId);
+        ended.forEach((l) => l.ended());
+      }
       tellList();
     },
     /** A backup is put back: the first message is another one than before. */
