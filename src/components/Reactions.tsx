@@ -3,11 +3,15 @@ import { COPY } from "../data/copy";
 import { useAction } from "../hooks/useAction";
 import { useConversation } from "../lib/conversation";
 import { REACTIONS, type Message, type Reaction } from "../rooms/port";
+import Button from "./Button";
 
 const SIGN: Record<Reaction, string> = { like: "👍", thanks: "🙏", eyes: "👀" };
 
-/** The reactions given, and when `open` all that can be given. */
-export default function Reactions({ message, open }: { message: Message; open: boolean }) {
+/**
+ * The reactions given, and when `open` all that can be given, with what the reader has to know first
+ * (R-TC-5). A reaction that is not the reader's own yet therefore opens this before it is given.
+ */
+export default function Reactions({ message, open, onOpen }: { message: Message; open: boolean; onOpen: () => void }) {
   const { rooms, roomId, write, refresh } = useConversation();
   const { busy, error, run } = useAction();
   const hint = useId();
@@ -26,10 +30,10 @@ export default function Reactions({ message, open }: { message: Message; open: b
       {names.map((name) => {
         const r = given.find((g) => g.name === name);
         return (
-          <button key={name} className="chip" aria-pressed={r?.mine ?? false} aria-describedby={open ? hint : undefined}
-            disabled={busy || write !== "yes"} onClick={() => toggle(name, !r?.mine)}>
+          <Button key={name} className="chip" aria-pressed={r?.mine ?? false} aria-describedby={open ? hint : undefined}
+            off={busy || write !== "yes"} onClick={() => (open || r?.mine ? toggle(name, !r?.mine) : onOpen())}>
             <span aria-hidden="true">{SIGN[name]}</span> {COPY.reaction[name]}{r ? ` ${r.count}` : ""}
-          </button>
+          </Button>
         );
       })}
       {open && <p id={hint} className="note reaction-limits">{COPY.reactionLimits}</p>}

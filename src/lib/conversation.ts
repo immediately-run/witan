@@ -7,7 +7,7 @@ export interface Conversation {
   rooms: Rooms;
   roomId: string;
   drafts: Drafts;
-  /** Where each list was left, by place. A list that was left at its end has no entry. */
+  /** Where each list was left, by place. One that was left at its end has no entry. */
   positions: Map<string, number>;
   /** `unsure`: the channel can't be reached, so the right to write may be out of date. */
   write: "yes" | "no" | "unsure";

@@ -1,9 +1,10 @@
-import { useId, useState, useSyncExternalStore, type KeyboardEvent } from "react";
+import { useId, useSyncExternalStore, type KeyboardEvent } from "react";
 import { COPY } from "../data/copy";
 import { useAction } from "../hooks/useAction";
 import { useConversation } from "../lib/conversation";
 import { codeOf } from "../lib/errors";
 import type { Mark } from "../rooms/port";
+import Button from "./Button";
 
 interface Props {
   place: string;
@@ -17,33 +18,46 @@ interface Props {
 export default function Composer({ place, label, re, following = false }: Props) {
   const { rooms, roomId, drafts, write, refresh, announce } = useConversation();
   const draft = useSyncExternalStore(drafts.subscribe, () => drafts.get(roomId, place));
-  const [follow, setFollow] = useState(false);
-  const { busy, error, run } = useAction();
+  const { error, run } = useAction(COPY.sendFailed);
   const id = useId();
+  const sending = draft?.held === "sending";
+  const unsure = draft?.held === "unsure";
+  // Asking what became of a send needs no right to write: the service answers with the first receipt.
+  const ready = !sending && !!draft?.body.trim() && (unsure || write === "yes");
 
   const send = () =>
     run(async () => {
-      if (!draft?.body.trim() || write !== "yes") return;
+      if (!draft || !ready) return;
+      const { account } = rooms.state();
       let mark: Mark;
+      drafts.hold(roomId, place, draft.key, "sending");
       try {
         mark = await rooms.send(roomId, { body: draft.body, ...(re && { re }) }, draft.key);
       } catch (e) {
-        if (codeOf(e) !== "unknownOutcome") throw e;
-        // The host has the text now, and the list of pending sends shows it. If it doesn't, it stays here.
-        const kept = await rooms.pending(roomId);
-        if (!kept.some((p) => p.key === draft.key)) throw e;
-        drafts.sent(roomId, place, draft.key);
-        announce(COPY.outcomeUnknown);
-        refresh();
-        return;
+        const code = codeOf(e);
+        const noAnswer = code === undefined || code === "unknownOutcome";
+        // After a try without an answer, a refusal does not prove that the first one failed (R-MB-7).
+        if (code !== "conflict" && (noAnswer || unsure)) {
+          drafts.hold(roomId, place, draft.key, "unsure");
+          // If the host kept it, the list of pending sends has it, and it leaves this field.
+          refresh();
+          if (noAnswer) return announce(COPY.outcomeUnknown);
+        } else drafts.release(roomId, place, draft.key, code === "conflict");
+        throw e;
       }
       drafts.sent(roomId, place, draft.key);
-      setFollow(false);
+      // Somebody else may be signed in by now, and following is not theirs to have.
+      if (rooms.state().account !== account) return;
       refresh();
-      const failed = follow && !following && (await rooms.follow(roomId, re ?? mark, true).then(() => false, () => true));
+      const wanted = draft.follow && !following;
+      const failed = wanted && (await rooms.follow(roomId, re ?? mark, true).then(() => false, () => true));
       announce(failed ? COPY.followFailed : COPY.sent);
-      if (follow) refresh();
+      if (wanted) refresh();
     });
+  const discard = () => {
+    drafts.drop(roomId, place);
+    announce(COPY.discarded);
+  };
 
   const onKeyDown = (e: KeyboardEvent) => {
     // On a touch keyboard there is no Shift+Enter, so there Enter stays a new line.
@@ -52,20 +66,25 @@ export default function Composer({ place, label, re, following = false }: Props)
     void send();
   };
 
+  if (write === "no" && !draft?.held) return null;
   return (
     <form className="composer" onSubmit={(e) => { e.preventDefault(); void send(); }}>
       <label htmlFor={id}>{label}</label>
-      <textarea id={id} rows={2} value={draft?.body ?? ""} readOnly={busy} onKeyDown={onKeyDown}
+      <textarea id={id} rows={2} value={draft?.body ?? ""} readOnly={!!draft?.held} onKeyDown={onKeyDown}
         aria-describedby={`${id}-status`} onChange={(e) => drafts.write(roomId, place, e.target.value)} />
-      <p id={`${id}-status`} role="alert" className="error">{write === "unsure" ? COPY.cannotReach : error}</p>
+      <div id={`${id}-status`}>
+        {unsure && <p><strong>{COPY.outcomeUnknown}.</strong> <span className="note">{COPY.outcomeUnknownHint}</span></p>}
+        <p role="alert" className="error">{write === "unsure" ? COPY.cannotReach : error}</p>
+      </div>
       <div className="composer-foot">
-        {!following && (
+        {!following && !unsure && (
           <label className="check">
-            <input type="checkbox" checked={follow} onChange={(e) => setFollow(e.target.checked)} />
+            <input type="checkbox" checked={draft?.follow ?? false} onChange={(e) => drafts.setFollow(roomId, place, e.target.checked)} />
             {COPY.followOnSend}
           </label>
         )}
-        <button className="btn" disabled={busy || write !== "yes" || !draft?.body.trim()}>{busy ? COPY.sending : COPY.send}</button>
+        {unsure && <Button type="button" className="btn-ghost" onClick={discard}>{COPY.discard}</Button>}
+        <Button className="btn" off={!ready}>{sending ? COPY.sending : unsure ? COPY.sendAgain : COPY.send}</Button>
       </div>
     </form>
   );

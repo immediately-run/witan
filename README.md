@@ -25,9 +25,11 @@ and becomes the default of `RoomsContext` in `src/rooms/context.ts`.
 
 - **Rights.** The app needs `room:read` and `room:write`, and the user opens each channel to it. The
   list of all channels, and the question about removing somebody else's message, are the host's.
+- **Channels this app may not show.** For one that is archived, unreadable or not opened to this app,
+  the host draws the view and tells the app nothing. If one leaves the list, its unsent text goes too.
 - **Who can read a channel.** The host shows it, and refuses a message when somebody new can read it.
 - **Uncertain sends.** The host keeps them. The app lists them, sends one again or discards it.
-- **What was read.** The app says what it showed, and the host decides how far that reads.
+- **What was read.** The app says which messages were on the screen, and the host decides how far that reads.
 
 Unsent text is kept for each account, channel, thread and edit, in memory only: a reload loses it.
 The app loads no font, picture or script from the web, and shows messages and names as plain text.
@@ -43,6 +45,6 @@ npm run verify   # lint, tests and build: the gate
 | | |
 |---|---|
 | `src/lib/live.ts` | something read from the host, read again when it may have changed; answers that come after access ended are dropped |
-| `src/lib/pages.ts` | reads all pages, and starts again when the history changed |
-| `src/lib/drafts.ts` | unsent text and the key each text is sent under |
+| `src/lib/pages.ts` | reads all pages, and notices when the history is another one than before |
+| `src/lib/drafts.ts` | unsent text, the key each text is sent under, and whether a send is still unanswered |
 | `src/data/copy.ts` | every sentence the app shows |

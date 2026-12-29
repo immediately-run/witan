@@ -1,31 +1,57 @@
+import { useSyncExternalStore } from "react";
 import { COPY } from "../data/copy";
 import { useAction } from "../hooks/useAction";
 import { useConversation } from "../lib/conversation";
-import type { PendingSend } from "../rooms/port";
+import { CHANNEL_PLACE, threadPlace } from "../lib/drafts";
+import type { Mark, PendingSend } from "../rooms/port";
+import Button from "./Button";
 
-function Pending({ send }: { send: PendingSend }) {
-  const { rooms, roomId, write, refresh, announce } = useConversation();
-  const { busy, error, run } = useAction();
-  const act = (what: () => Promise<void>, done: string) =>
+interface Props {
+  sends: PendingSend[];
+  /** Shows the thread that a reply belongs to. Absent where that thread is open. */
+  onOpen?(thread: Mark): void;
+}
+
+function Pending({ send, onOpen }: { send: PendingSend; onOpen?: (thread: Mark) => void }) {
+  const { rooms, roomId, drafts, write, refresh, announce } = useConversation();
+  const { busy, error, run } = useAction(COPY.sendFailed);
+  const place = send.thread ? threadPlace(send.thread) : CHANNEL_PLACE;
+  const free = useSyncExternalStore(drafts.subscribe, () => !drafts.get(roomId, place)?.body);
+  const { thread } = send;
+
+  const again = () =>
     run(async () => {
-      await what();
-      announce(done);
+      await rooms.retry(roomId, send.key);
+      announce(COPY.sent);
       refresh();
     });
+  const discard = (rewrite: boolean) =>
+    run(async () => {
+      await rooms.discard(roomId, send.key);
+      if (rewrite) drafts.write(roomId, place, send.body);
+      announce(rewrite ? COPY.moved : COPY.discarded);
+      refresh();
+      if (rewrite && thread) onOpen?.(thread);
+    });
+
   return (
     <li className="pending">
-      <p className="pending-title">{COPY.outcomeUnknown}</p>
+      <p className="pending-title">{COPY.outcomeUnknown}{thread && onOpen && ` · ${COPY.replyInThread}`}</p>
       <p className="body">{send.body}</p>
       <p className="note">{COPY.outcomeUnknownHint}</p>
       <p role="alert" className="error">{error}</p>
-      <button className="btn-ghost" disabled={busy || write !== "yes"} onClick={() => act(() => rooms.retry(roomId, send.key), COPY.sent)}>{COPY.sendAgain}</button>
-      <button className="btn-ghost" disabled={busy} onClick={() => act(() => rooms.discard(roomId, send.key), COPY.discarded)}>{COPY.discard}</button>
+      {/* Reading is enough: the service gives the first receipt again, or refuses what it never stored. */}
+      <Button className="btn-ghost" off={busy} onClick={again}>{COPY.sendAgain}</Button>
+      {/* The same bytes may be refused for good, for one because the audience grew. */}
+      {error && free && write !== "no" && <Button className="btn-ghost" off={busy} title={COPY.moveHint} onClick={() => discard(true)}>{COPY.move}</Button>}
+      <Button className="btn-ghost" off={busy} onClick={() => discard(false)}>{COPY.discard}</Button>
+      {thread && onOpen && <Button className="link" onClick={() => onOpen(thread)}>{COPY.goToThread}</Button>}
     </li>
   );
 }
 
-/** Sends whose outcome nobody knows, for one place. */
-export default function PendingSends({ sends }: { sends: PendingSend[] }) {
+/** Sends whose outcome nobody knows. They stand between the messages and the field, always in view. */
+export default function PendingSends({ sends, onOpen }: Props) {
   if (sends.length === 0) return null;
-  return <ul className="pendings" aria-label={COPY.outcomeUnknown}>{sends.map((s) => <Pending key={s.key} send={s} />)}</ul>;
+  return <ul className="pendings" aria-label={COPY.outcomeUnknown}>{sends.map((s) => <Pending key={s.key} send={s} onOpen={onOpen} />)}</ul>;
 }

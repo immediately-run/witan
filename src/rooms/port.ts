@@ -36,6 +36,8 @@ export interface Message {
   ts: number;
   /** Plain text; empty when the message was removed. */
   body: string;
+  /** Somebody else wrote it, and it is beyond what the reader has read of these roots or this thread. */
+  unread?: true;
   removed?: true;
   /** The mark of the last edit. Without one, the message is as it was sent. */
   revision?: Mark;
@@ -56,7 +58,7 @@ export interface Root extends Message {
 /** `gone`: the mark that a page was to follow is no longer there, so what was read may be wrong. */
 export type Page<T> = { items: T[]; more: boolean } | { gone: true };
 
-/** A send whose outcome nobody knows. The host keeps it, and knows the text and the key. */
+/** A send whose outcome nobody knows, and not one that is on its way. The host keeps its text and key. */
 export interface PendingSend {
   key: string;
   body: string;
@@ -64,7 +66,10 @@ export interface PendingSend {
   thread?: Mark;
 }
 
-/** Where the reader is, as the host says. Only what this app may know. */
+/**
+ * Where the reader is, as the host says. It names nothing that is not on this app's own list: for a
+ * channel that is archived, unreadable or not opened to this app, the host draws the view itself.
+ */
 export interface InboxState {
   /** Tells accounts apart, and nothing more. Null when signed out. */
   account: string | null;
@@ -83,29 +88,34 @@ export type RoomErrorCode =
   | "audienceChanged"
   /** Certainly not stored: an edit replaced another revision than the current one. */
   | "conflict"
-  /** Certainly not stored: too fast (`retryAfter` seconds), or a limit is reached. */
+  /** Certainly not stored: too fast (`retryAfter` seconds), or a `limit` is reached. */
   | "quotaExceeded"
   | "tooLarge"
   /** What it answers or changes is no longer there. */
   | "gone"
+  /** It names what can't be: a thread by a message that is no root, for one. */
+  | "invalid"
   /** This part of channels is switched off, for now. */
   | "unavailable"
   /** No receipt came. It may have been stored, and the host keeps it as a PendingSend. */
   | "unknownOutcome"
   | "unsupported";
 
+/** Whose limit it is: the sender's own, the channel's, the space's, or that of the unresolved sends. */
+export type Limit = "sender" | "channel" | "space" | "pending";
+
 export class RoomError extends Error {
   readonly code: RoomErrorCode;
-  readonly retryAfter?: number;
-  constructor(code: RoomErrorCode, retryAfter?: number) {
+  readonly detail: { retryAfter?: number; limit?: Limit };
+  constructor(code: RoomErrorCode, detail: RoomError["detail"] = {}) {
     super(code);
     this.code = code;
-    this.retryAfter = retryAfter;
+    this.detail = detail;
   }
 }
 
 export interface RoomListener {
-  /** Something happened in the room. A hint to read again, never the content (R-TC-8). */
+  /** Something happened in the room, or to the reader's own marks in it. A hint to read again, never the content (R-TC-8). */
   changed(): void;
   /** The right to read it, or the reader's yes to this app, has ended. */
   ended(): void;
@@ -121,6 +131,7 @@ export interface Rooms {
 
   /** The channels opened to this app that the reader may read now. */
   list(): Promise<Channel[]>;
+  /** The list changed: a channel came or went, or its name, right or unread state is another one. */
   onList(listener: () => void): () => void;
   watch(roomId: string, listener: RoomListener): () => void;
 
@@ -135,13 +146,16 @@ export interface Rooms {
   remove(roomId: string, target: Mark): Promise<void>;
 
   pending(roomId: string): Promise<PendingSend[]>;
-  /** Sends the same bytes under the same key again. */
+  /** Sends the same bytes under the same key again. Whoever can still read gets the receipt of a stored one. */
   retry(roomId: string, key: string): Promise<void>;
   discard(roomId: string, key: string): Promise<void>;
 
-  /** What this frame has shown. The host works out how far that reads, from what it delivered. */
-  markRootsRead(roomId: string): Promise<void>;
-  markThreadRead(roomId: string, root: Mark): Promise<void>;
+  /**
+   * These messages were on the screen. It is no position: the host adds them to what this frame showed
+   * before, and moves the reader's mark over the part without a gap that it delivered itself (R-TC-7).
+   */
+  markRootsRead(roomId: string, shown: Mark[]): Promise<void>;
+  markThreadRead(roomId: string, root: Mark, shown: Mark[]): Promise<void>;
   follow(roomId: string, root: Mark, on: boolean): Promise<void>;
 }
 

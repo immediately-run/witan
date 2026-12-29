@@ -6,6 +6,7 @@
 .pane-head h2 { font: 700 18px var(--disp); overflow-wrap: anywhere; flex: 1; min-width: 0; }
 .scroller { flex: 1; overflow-y: auto; min-height: 0; padding: 12px 16px; }
 .scroller ol, .pendings { list-style: none; }
+.pendings { max-height: 40%; overflow-y: auto; padding: 0 16px; border-top: 1px solid var(--line); }
 .foot { padding: 14px 16px; border-top: 1px solid var(--line); }
 .rule { border-top: 1px solid var(--line); margin-top: 8px; padding: 8px 0; }
 

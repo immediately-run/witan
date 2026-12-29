@@ -8,7 +8,10 @@ export function useNarrow(): [(el: HTMLElement | null) => (() => void) | undefin
   const [narrow, setNarrow] = useState(false);
   const ref = useCallback((el: HTMLElement | null) => {
     if (!el) return;
-    const measure = () => setNarrow(el.clientWidth < NARROW_PX);
+    const measure = () => {
+      // A frame that the host hides has no width, and that says nothing about the layout.
+      if (el.clientWidth > 0) setNarrow(el.clientWidth < NARROW_PX);
+    };
     measure();
     const observer = new ResizeObserver(measure);
     observer.observe(el);

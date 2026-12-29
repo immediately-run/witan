@@ -32,17 +32,16 @@ interface Room {
   name: string;
   space: { id: string; name: string };
   right: "r" | "rw" | null;
-  archived: boolean;
   head: number;
   log: Stored[];
   keys: Map<string, { content: string; mark: Mark }>;
   pending: PendingSend[];
-  rootsRead: number;
-  threads: Map<number, { read: number; following: boolean }>;
+  /** By thread, and 0 for the roots: how far the reader has read, and which messages were shown. */
+  scopes: Map<number, { read: number; shown: Set<number>; following: boolean }>;
 }
 
 export const ME = "Rae";
-type Verb = "list" | "readRoots" | "readThread" | "send" | "edit" | "react" | "remove" | "retry" | "follow";
+type Verb = "list" | "readRoots" | "readThread" | "send" | "edit" | "react" | "remove" | "retry" | "follow" | "pending" | "markRootsRead";
 
 export function createDemoRooms({ pageSize = 50, now = () => Date.now() }: { pageSize?: number; now?: () => number } = {}) {
   const rooms = new Map<string, Room>();
@@ -72,7 +71,7 @@ export function createDemoRooms({ pageSize = 50, now = () => Date.now() }: { pag
   };
   const writable = (id: string): Room => {
     const room = readable(id);
-    if (room.right !== "rw" || room.archived) throw new RoomError("forbidden");
+    if (room.right !== "rw") throw new RoomError("forbidden");
     return room;
   };
   const find = (room: Room, mark: Mark): Stored => {
@@ -102,6 +101,27 @@ export function createDemoRooms({ pageSize = 50, now = () => Date.now() }: { pag
     return mark;
   };
 
+  const ROOTS = 0;
+  const scopeOf = (room: Room, root: number) => {
+    const scope = room.scopes.get(root) ?? { read: 0, shown: new Set<number>(), following: false };
+    room.scopes.set(root, scope);
+    return scope;
+  };
+  const isRoot = (m: Stored) => m.root === m.mark.position;
+  const isUnread = (room: Room, m: Stored) => !m.removed && m.from !== ME && m.mark.position > scopeOf(room, isRoot(m) ? ROOTS : m.root).read;
+  /** Moves the mark over what was shown without a gap, as the host does. */
+  const read = (room: Room, root: number, all: Stored[], marks: Mark[]): boolean => {
+    const scope = scopeOf(room, root);
+    const before = scope.read;
+    marks.forEach((m) => scope.shown.add(m.position));
+    for (const { mark } of all) {
+      if (mark.position <= scope.read) continue;
+      if (!scope.shown.has(mark.position)) break;
+      scope.read = mark.position;
+    }
+    return scope.read > before;
+  };
+
   const shown = (room: Room, m: Stored): Message => {
     const mine = m.from === ME;
     const reactions = [...m.reactions].filter(([, by]) => by.size > 0).map(([name, by]) => ({ name, count: by.size, ...(by.has(ME) && { mine: true as const }) }));
@@ -111,16 +131,16 @@ export function createDemoRooms({ pageSize = 50, now = () => Date.now() }: { pag
       mine,
       ts: m.ts,
       body: m.body,
+      ...(isUnread(room, m) && { unread: true as const }),
       ...(m.removed && { removed: true as const }),
       ...(m.revision && { revision: m.revision }),
       ...(reactions.length > 0 && { reactions }),
-      ...(mine && !m.removed && room.right === "rw" && !room.archived && { editable: true as const }),
+      ...(mine && !m.removed && room.right === "rw" && { editable: true as const }),
       ...(!m.removed && (mine ? { removable: "own" as const } : room.right === "rw" && { removable: "ask" as const })),
     };
   };
   const repliesTo = (room: Room, root: number) => room.log.filter((m) => m.root === root && m.mark.position !== root);
-  const unreadReplies = (room: Room, root: number) =>
-    repliesTo(room, root).some((m) => !m.removed && m.from !== ME && m.mark.position > (room.threads.get(root)?.read ?? 0));
+  const unreadReplies = (room: Room, root: number) => repliesTo(room, root).some((m) => isUnread(room, m));
   const asRoot = (room: Room, m: Stored): Root => {
     const replies = repliesTo(room, m.mark.position).filter((r) => !r.removed);
     const last = replies.at(-1);
@@ -132,26 +152,20 @@ export function createDemoRooms({ pageSize = 50, now = () => Date.now() }: { pag
         repliers: [...new Set(replies.map((r) => r.from).reverse())].slice(0, 3),
       },
       unreadReplies: unreadReplies(room, m.mark.position),
-      following: room.threads.get(m.mark.position)?.following ?? false,
+      following: scopeOf(room, m.mark.position).following,
     };
   };
-  const isRoot = (m: Stored) => m.root === m.mark.position;
   const channelOf = (room: Room): Channel => ({
     id: room.id,
     name: room.name,
     space: room.space,
     right: room.right!,
-    unread: room.log.some((m) => isRoot(m) && ((!m.removed && m.from !== ME && m.mark.position > room.rootsRead) || (room.threads.get(m.root)?.following && unreadReplies(room, m.root)))),
+    unread: room.log.some((m) => isRoot(m) && (isUnread(room, m) || (scopeOf(room, m.root).following && unreadReplies(room, m.root)))),
   });
   const page = <T>(all: Stored[], after: Mark | undefined, map: (m: Stored) => T): Page<T> => {
     const from = after ? all.findIndex((m) => m.mark.position === after.position && m.mark.id === after.id) + 1 : 0;
     if (after && from === 0) return { gone: true };
     return { items: all.slice(from, from + pageSize).map(map), more: all.length > from + pageSize };
-  };
-  const threadOf = (room: Room, root: number) => {
-    const record = room.threads.get(root) ?? { read: 0, following: false };
-    room.threads.set(root, record);
-    return record;
   };
 
   const port: Rooms = {
@@ -160,7 +174,7 @@ export function createDemoRooms({ pageSize = 50, now = () => Date.now() }: { pag
     onState: (l) => (stateListeners.add(l), () => void stateListeners.delete(l)),
     navigate: ({ spaceId, roomId, thread, message }) => verb(null, () => control.setState({ spaceId, roomId, thread, message })),
 
-    list: () => verb("list", () => [...rooms.values()].filter((r) => r.right && !r.archived).map(channelOf)),
+    list: () => verb("list", () => [...rooms.values()].filter((r) => r.right).map(channelOf)),
     onList: (l) => (listListeners.add(l), () => void listListeners.delete(l)),
     watch: (id, l) => {
       const set = watchers.get(id) ?? new Set();
@@ -174,8 +188,9 @@ export function createDemoRooms({ pageSize = 50, now = () => Date.now() }: { pag
     }),
     readThread: (id, root, after) => verb("readThread", () => {
       const room = readable(id);
-      const first = room.log.find((m) => isRoot(m) && m.mark.position === root.position && m.mark.id === root.id);
+      const first = room.log.find((m) => m.mark.position === root.position && m.mark.id === root.id);
       if (!first) return { gone: true as const };
+      if (!isRoot(first)) throw new RoomError("invalid");
       return { ...page(repliesTo(room, root.position), after, (m) => shown(room, m)), root: asRoot(room, first) };
     }),
 
@@ -211,11 +226,13 @@ export function createDemoRooms({ pageSize = 50, now = () => Date.now() }: { pag
     }),
     remove: (id, target) => verb("remove", () => control.remove(id, target)),
 
-    pending: (id) => verb(null, () => [...readable(id).pending]),
+    pending: (id) => verb("pending", () => [...readable(id).pending]),
     retry: (id, key) => verb("retry", () => {
-      const room = writable(id);
+      const room = readable(id);
       const sent = room.pending.find((p) => p.key === key);
       if (!sent) return;
+      // One that was stored is only answered again; a new one needs the right to write.
+      if (!room.keys.has(key)) writable(id);
       once(room, key, { body: sent.body, re: sent.thread }, () => append(room, ME, sent.body, sent.thread));
       room.pending = room.pending.filter((p) => p !== sent);
       tell(id);
@@ -225,23 +242,16 @@ export function createDemoRooms({ pageSize = 50, now = () => Date.now() }: { pag
       room.pending = room.pending.filter((p) => p.key !== key);
     }),
 
-    markRootsRead: (id) => verb(null, () => {
+    markRootsRead: (id, marks) => verb("markRootsRead", () => {
       const room = readable(id);
-      const last = room.log.filter(isRoot).at(-1)?.mark.position ?? 0;
-      if (last <= room.rootsRead) return;
-      room.rootsRead = last;
-      tellList();
+      if (read(room, ROOTS, room.log.filter(isRoot), marks)) tellList();
     }),
-    markThreadRead: (id, root) => verb(null, () => {
+    markThreadRead: (id, root, marks) => verb(null, () => {
       const room = readable(id);
-      const last = repliesTo(room, root.position).at(-1)?.mark.position ?? 0;
-      const record = threadOf(room, root.position);
-      if (last <= record.read) return;
-      record.read = last;
-      tell(id);
+      if (read(room, root.position, repliesTo(room, root.position), marks)) tell(id);
     }),
     follow: (id, root, on) => verb("follow", () => {
-      threadOf(readable(id), root.position).following = on;
+      scopeOf(readable(id), root.position).following = on;
       tell(id);
     }),
   };
@@ -253,7 +263,7 @@ export function createDemoRooms({ pageSize = 50, now = () => Date.now() }: { pag
       [...stateListeners].forEach((l) => l());
     },
     addRoom({ space = { id: "s1", name: "Launch" }, right = "rw", ...r }: { id: string; name: string; space?: Room["space"]; right?: Room["right"] }) {
-      rooms.set(r.id, { ...r, space, right, archived: false, head: 0, log: [], keys: new Map(), pending: [], rootsRead: 0, threads: new Map() });
+      rooms.set(r.id, { ...r, space, right, head: 0, log: [], keys: new Map(), pending: [], scopes: new Map() });
       tellList();
     },
     post(roomId: string, from: string, body: string, re?: Mark, agent = false): Mark {
@@ -283,8 +293,10 @@ export function createDemoRooms({ pageSize = 50, now = () => Date.now() }: { pag
       [...(watchers.get(roomId) ?? [])].forEach((l) => l.ended());
       tellList();
     },
-    archive(roomId: string) {
-      rooms.get(roomId)!.archived = true;
+    /** A backup is put back: the first message is another one than before. */
+    restore(roomId: string) {
+      const [first] = rooms.get(roomId)!.log;
+      first.mark = { ...first.mark, id: `restored-${first.mark.id}` };
       tell(roomId);
     },
     /** The next call of this verb goes through `act`, which may fail, wait, or `run` it. */

@@ -4,7 +4,7 @@ import type { ReactNode } from "react";
 export default function Notice({ title, children }: { title: string; children?: ReactNode }) {
   return (
     <div className="notice">
-      <p className="notice-title">{title}</p>
+      <h2 className="notice-title" tabIndex={-1}>{title}</h2>
       {children}
     </div>
   );

@@ -4,8 +4,9 @@ import { useAction } from "../hooks/useAction";
 import { useConversation } from "../lib/conversation";
 import { isoOf, timeOf } from "../lib/display";
 import { editPlace } from "../lib/drafts";
-import { markKey } from "../lib/marks";
+import { markKey, sameMark } from "../lib/marks";
 import type { Message } from "../rooms/port";
+import Button from "./Button";
 import Reactions from "./Reactions";
 
 function Editor({ message, onClose }: { message: Message; onClose: () => void }) {
@@ -15,15 +16,18 @@ function Editor({ message, onClose }: { message: Message; onClose: () => void })
   const { busy, error, run } = useAction();
   const id = useId();
   const body = draft?.body ?? message.body;
+  const current = message.revision ?? message.mark;
+  const [opened] = useState(current);
+  // The reader edits the version they saw. A newer one is replaced only when they say so.
+  const changed = body !== message.body && !sameMark(draft?.base ?? opened, current);
   const field = useRef<HTMLTextAreaElement>(null);
   useLayoutEffect(() => field.current?.focus(), []);
 
   const save = () =>
     run(async () => {
       if (!draft?.body.trim() || body === message.body || write !== "yes") return;
-      const expected = message.revision ?? message.mark;
       // Over another revision it is another edit, so the key names the revision too.
-      await rooms.edit(roomId, message.mark, { expected, body }, `${draft.key}.${expected.position}`).catch((e) => {
+      await rooms.edit(roomId, message.mark, { expected: current, body }, `${draft.key}.${current.position}`).catch((e) => {
         refresh();
         throw e;
       });
@@ -45,11 +49,11 @@ function Editor({ message, onClose }: { message: Message; onClose: () => void })
   return (
     <form className="composer" onKeyDown={onKeyDown} onSubmit={(e) => { e.preventDefault(); void save(); }}>
       <label htmlFor={id}>{COPY.editLabel}</label>
-      <textarea ref={field} id={id} rows={3} value={body} readOnly={busy} onChange={(e) => drafts.write(roomId, place, e.target.value)} />
-      <p role="alert" className="error">{error}</p>
+      <textarea ref={field} id={id} rows={3} value={body} readOnly={busy} onChange={(e) => drafts.write(roomId, place, e.target.value, opened)} />
+      <p role="alert" className="error">{changed ? COPY.editedMeanwhile : error}</p>
       <div className="composer-foot">
         <button type="button" className="btn-ghost" onClick={cancel}>{COPY.cancel}</button>
-        <button className="btn" disabled={busy || write !== "yes" || !body.trim() || body === message.body}>{COPY.save}</button>
+        <Button className="btn" off={busy || write !== "yes" || !body.trim() || body === message.body}>{changed ? COPY.saveOver : COPY.save}</Button>
       </div>
     </form>
   );
@@ -72,7 +76,7 @@ function RemoveQuestion({ message, onClose }: { message: Message; onClose: () =>
       <p>{COPY.removeQuestion}</p>
       <p role="alert" className="error">{error}</p>
       <button ref={first} className="btn-ghost" onClick={onClose}>{COPY.cancel}</button>
-      <button className="btn-ghost danger" disabled={busy} onClick={remove}>{COPY.remove}</button>
+      <Button className="btn-ghost danger" off={busy} onClick={remove}>{COPY.remove}</Button>
     </div>
   );
 }
@@ -132,7 +136,7 @@ export default function MessageItem({ message, selected, children }: Props) {
     <article {...shared}>
       {head}
       <p className="body">{message.body}</p>
-      <Reactions message={message} open={reacting && write !== "no"} />
+      <Reactions message={message} open={reacting && write !== "no"} onOpen={() => setReacting(true)} />
       {mode === "edit" && <Editor message={message} onClose={() => setMode("view")} />}
       {mode === "remove" && <RemoveQuestion message={message} onClose={() => setMode("view")} />}
       <div className="actions" ref={actions}>
@@ -140,7 +144,7 @@ export default function MessageItem({ message, selected, children }: Props) {
         {write !== "no" && <button className="link" aria-expanded={reacting} onClick={() => setReacting(!reacting)}>{COPY.react}</button>}
         {mode === "view" && message.editable && write !== "no" && <button className="link" data-act="edit" onClick={() => setMode("edit")}>{COPY.edit}</button>}
         {mode === "view" && message.removable && (
-          <button className="link" data-act="remove" disabled={asking.busy} onClick={ask ? askHost : () => setMode("remove")}>{ask ? COPY.removeAsk : COPY.remove}</button>
+          <Button className="link" data-act="remove" off={asking.busy} onClick={ask ? askHost : () => setMode("remove")}>{ask ? COPY.removeAsk : COPY.remove}</Button>
         )}
       </div>
       {asking.error && <p role="alert" className="error">{asking.error}</p>}

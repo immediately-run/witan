@@ -14,7 +14,7 @@ function List() {
   const { spaceId, roomId } = useInbox();
   const [revision, refresh] = useRevision();
   useEffect(() => rooms.onList(refresh), [rooms, refresh]);
-  const [state] = useLive(() => rooms.list(), revision);
+  const [state] = useLive(() => () => rooms.list(), revision);
   const [onlyUnread, setOnlyUnread] = useState(false);
   const { error, run } = useAction();
 

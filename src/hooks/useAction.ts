@@ -1,8 +1,9 @@
 import { useRef, useState } from "react";
 import { explain } from "../lib/errors";
+import type { RoomErrorCode } from "../rooms/port";
 
-/** Runs one thing at a time: a second press while the first is on its way does nothing. */
-export function useAction() {
+/** Runs one thing at a time: a second press while the first is on its way does nothing. `instead`: see `explain`. */
+export function useAction(instead?: Partial<Record<RoomErrorCode, string>>) {
   const running = useRef(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -14,7 +15,7 @@ export function useAction() {
     try {
       await act();
     } catch (e) {
-      setError(explain(e));
+      setError(explain(e, instead));
     } finally {
       running.current = false;
       setBusy(false);
