@@ -1,7 +1,7 @@
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { COPY } from "../data/copy";
-import { REPORT_MS } from "../components/Scroller";
+import { REPORT_MAX_MS, REPORT_MS } from "../components/Scroller";
 import { CHECK_MS } from "../hooks/useRevision";
 import { REGION } from "../lib/regions";
 import { ME } from "../rooms/demoRooms";
@@ -627,6 +627,46 @@ describe("the scroll position", () => {
     open();
     expect(await messageOf("Message 5")).toHaveAttribute("aria-current", "true");
     expect(list().scrollTop).toBe(4 * MESSAGE_PX);
+  });
+
+  it("reports what was shown when the reader leaves at once, but not to another account", async () => {
+    setRoomFor(3);
+    fill(9, "Ben");
+    demo.control.addRoom({ id: "r2", name: "design" });
+    open();
+    await messageOf("Message 9");
+    const report = vi.spyOn(demo.rooms, "markRootsRead");
+    for (let top = 0; top <= 800; top += 200) await act(async () => { list().scrollTop = top; });
+    expect(report).not.toHaveBeenCalled();
+    act(() => demo.control.setState({ roomId: "r2" }));
+    expect(report).toHaveBeenCalledOnce();
+    await waitFor(async () => expect(await unread()).toBe(0));
+
+    act(() => void demo.control.post("r2", "Ada", "For Rae"));
+    await messageOf("For Rae");
+    report.mockClear();
+    act(() => demo.control.setState({ account: "ben", roomId: undefined }));
+    await act(() => new Promise((done) => setTimeout(done, REPORT_MS + 50)));
+    expect(report).not.toHaveBeenCalled();
+  });
+
+  it("does not wait for a reader who never rests", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      setRoomFor(3);
+      fill(29, "Ben");
+      open();
+      await messageOf("Message 29");
+      const report = vi.spyOn(demo.rooms, "markRootsRead");
+      const step = REPORT_MS / 2;
+      for (let i = 1; i * step <= REPORT_MAX_MS; i++) {
+        await act(async () => { list().scrollTop = i * MESSAGE_PX; });
+        await act(() => vi.advanceTimersByTimeAsync(step));
+      }
+      expect(report).toHaveBeenCalledOnce();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("tells the host again what it did not hear", async () => {

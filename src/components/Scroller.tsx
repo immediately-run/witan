@@ -1,4 +1,4 @@
-import { useEffect, useEffectEvent, useLayoutEffect, useRef, type ReactNode } from "react";
+import { useEffect, useEffectEvent, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { useRegionHidden } from "@immediately-run/sdk";
 import { useConversation } from "../lib/conversation";
 import { markOf } from "../lib/marks";
@@ -22,6 +22,8 @@ interface Props {
 const NEAR_PX = 24;
 /** What was on the screen is reported once nothing new has come into view for this long. */
 export const REPORT_MS = 400;
+/** And at the latest this long after the first of it, if the reader never rests. */
+export const REPORT_MAX_MS = 2_000;
 
 /** The messages whose end is in view. They are in order, so the first one is found by halving. */
 function inView(box: HTMLElement): string[] {
@@ -42,7 +44,8 @@ function inView(box: HTMLElement): string[] {
 
 /** A list of messages. It opens at the link, where the reader left it, at the first unread one, or at its end. */
 export default function Scroller({ place, label, last, selected, unread, onShown, children }: Props) {
-  const { positions } = useConversation();
+  const { rooms, positions } = useConversation();
+  const [account] = useState(() => rooms.state().account);
   const hidden = useRegionHidden();
   const box = useRef<HTMLDivElement>(null);
   const atEnd = useRef(true);
@@ -51,6 +54,7 @@ export default function Scroller({ place, label, last, selected, unread, onShown
   const openedAt = useRef<string | undefined>(undefined);
   const told = useRef(new Set<string>());
   const news = useRef(new Set<string>());
+  const since = useRef(0);
   const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
 
   /** Whether a person can be looking at it. A list in a frame that is not shown has no height. */
@@ -62,7 +66,10 @@ export default function Scroller({ place, label, last, selected, unread, onShown
   };
 
   const report = useEffectEvent(() => {
+    clearTimeout(timer.current);
     const keys = [...news.current];
+    // What one account was shown, another one has not read.
+    if (keys.length === 0 || rooms.state().account !== account) return;
     news.current.clear();
     // If the host didn't hear it, it is told again next time.
     onShown(keys.map(markOf)).catch(() => keys.forEach((key) => told.current.delete(key)));
@@ -71,9 +78,10 @@ export default function Scroller({ place, label, last, selected, unread, onShown
     if (!seen()) return;
     const more = inView(box.current!).filter((key) => !told.current.has(key));
     if (more.length === 0) return;
+    if (news.current.size === 0) since.current = Date.now();
     more.forEach((key) => (told.current.add(key), news.current.add(key)));
     clearTimeout(timer.current);
-    timer.current = setTimeout(report, REPORT_MS);
+    timer.current = setTimeout(report, Math.min(REPORT_MS, since.current + REPORT_MAX_MS - Date.now()));
   });
 
   /** Goes to where the list opens, or to another link. It waits until the list has a height. */
@@ -135,7 +143,6 @@ export default function Scroller({ place, label, last, selected, unread, onShown
   });
   useEffect(() => {
     const el = box.current!;
-    const [toldHere, newsHere] = [told.current, news.current];
     const observer = new ResizeObserver(() => resized());
     observer.observe(el);
     const onScroll = () => scrolled();
@@ -146,10 +153,8 @@ export default function Scroller({ place, label, last, selected, unread, onShown
       observer.disconnect();
       el.removeEventListener("scroll", onScroll);
       document.removeEventListener("visibilitychange", onVisible);
-      clearTimeout(timer.current);
-      // React may run this effect again for the same list: what was not reported yet is news again.
-      newsHere.forEach((key) => toldHere.delete(key));
-      newsHere.clear();
+      // The reader leaves: what they saw until now counts. If access has ended, the host refuses it.
+      report();
     };
   }, []);
 
