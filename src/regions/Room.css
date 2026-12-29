@@ -1,0 +1,38 @@
+main { position: relative; }
+/* The room fills the visible height, so that the composer stays above an on-screen keyboard. */
+.room { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); height: 100vh; height: 100dvh; }
+.timeline, .thread { display: flex; flex-direction: column; min-height: 0; min-width: 0; }
+.room:not([data-narrow]) .timeline + .thread { border-left: 1px solid var(--line-2); }
+.pane-head { display: flex; align-items: center; gap: 12px; padding: 10px 16px; min-height: 56px; border-bottom: 1px solid var(--line); }
+.pane-head h2 { font: 700 18px var(--disp); overflow-wrap: anywhere; flex: 1; min-width: 0; }
+.scroller { flex: 1; overflow-y: auto; min-height: 0; padding: 12px 16px; }
+.scroller ol, .pendings { list-style: none; }
+.pendings { max-height: 40%; overflow-y: auto; padding: 0 16px; border-top: 1px solid var(--line); }
+.foot { padding: 14px 16px; border-top: 1px solid var(--line); }
+.rule { border-top: 1px solid var(--line); margin-top: 8px; padding: 8px 0; }
+
+.message { padding: 8px 10px; margin: 0 -10px; border-radius: var(--r-md); }
+.message[aria-current] { background: var(--panel-2); box-shadow: inset 3px 0 0 var(--accent-2); }
+.message-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 8px; font-size: 13px; color: var(--ink-2); }
+.author { font: 600 15px var(--sans); color: var(--ink); overflow-wrap: anywhere; }
+.agent { font-size: 12px; border: 1px solid var(--line-2); border-radius: var(--r-sm); padding: 0 6px; }
+.body { white-space: pre-wrap; overflow-wrap: anywhere; }
+.removed { color: var(--ink-2); font-style: italic; }
+.actions { display: flex; flex-wrap: wrap; align-items: center; gap: 0 14px; }
+.thread-button { text-align: left; }
+.thread-button .badge { margin-left: 8px; display: inline-block; }
+.reactions { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.chip { background: var(--panel); border: 1px solid var(--line-2); border-radius: var(--r-pill); font-size: 13px; padding: 2px 10px; min-height: 26px; cursor: pointer; }
+.chip[aria-pressed="true"] { border-color: var(--accent-2); background: var(--panel-2); font-weight: 600; }
+.reaction-limits { flex-basis: 100%; font-size: 13px; }
+
+.composer { display: grid; gap: 6px; padding: 10px 16px 14px; border-top: 1px solid var(--line); }
+.message .composer { border: 1px solid var(--line-2); border-radius: var(--r-md); margin: 8px 0; padding: 10px; }
+.composer > label { font: 600 13px var(--sans); }
+.composer textarea { width: 100%; background: var(--panel); border: 1px solid var(--line-2); border-radius: var(--r-md); padding: 8px 12px; resize: vertical; max-height: 40dvh; }
+.composer-foot { display: flex; align-items: center; justify-content: flex-end; gap: 12px; }
+.check { display: flex; align-items: center; gap: 8px; margin-right: auto; font-size: 14px; color: var(--ink-2); min-height: 24px; }
+.question, .pending { border: 1px solid var(--line-2); border-radius: var(--r-md); padding: 12px; margin: 8px 0; display: flex; flex-wrap: wrap; gap: 8px; }
+.question > p, .pending > p { flex-basis: 100%; }
+.pending-title { font-weight: 600; }
+.danger { color: var(--error); }
