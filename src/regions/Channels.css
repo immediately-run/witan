@@ -1,0 +1,11 @@
+.channels { padding: 16px 12px; display: grid; gap: 12px; align-content: start; }
+.channels h2 { font: 700 18px var(--disp); }
+.channels h3 { font: 600 12px var(--sans); color: var(--ink-2); padding: 4px 8px; overflow-wrap: anywhere; }
+.channels ul { list-style: none; }
+.filter { display: flex; gap: 6px; }
+.filter button { background: none; border: 1px solid var(--line-2); border-radius: var(--r-pill); padding: 4px 14px; font-size: 14px; cursor: pointer; }
+.filter button[aria-pressed="true"] { background: var(--panel-2); border-color: var(--accent-2); font-weight: 600; }
+.channel { display: flex; align-items: center; justify-content: space-between; gap: 8px; width: 100%; min-height: 36px; padding: 6px 10px; background: none; border: 0; border-radius: var(--r-sm); text-align: left; cursor: pointer; }
+.channel:hover { background: var(--panel); }
+.channel[aria-current] { background: var(--panel-2); box-shadow: inset 3px 0 0 var(--accent-2); }
+.channel-name { overflow-wrap: anywhere; min-width: 0; }
